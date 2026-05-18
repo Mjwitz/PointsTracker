@@ -1,0 +1,212 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// NextAuth Models
+model Account {
+  id                 String  @id @default(cuid())
+  userId             String
+  type               String
+  provider           String
+  providerAccountId  String
+  refresh_token      String?  @db.Text
+  access_token       String?  @db.Text
+  expires_at         Int?
+  token_type         String?
+  scope              String?
+  id_token           String?  @db.Text
+  session_state      String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  accounts      Account[]
+  sessions      Session[]
+  
+  // App specific relations
+  userCards        UserCard[]
+  userBenefitUsages UserBenefitUsage[]
+  userPointBalances UserPointBalance[]
+  savedSearches    SavedSearch[]
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// App Models
+
+model RewardProgram {
+  id             String   @id @default(cuid())
+  name           String   @unique // e.g., "Amex MR", "Chase UR"
+  pointValuation Float    @default(0.01) // Valuation in USD (e.g., 0.02 for 2 cents)
+  
+  creditCards    CreditCard[]
+  transferRules  ProgramTransferRule[]
+  transferBonuses TransferBonus[]
+  userBalances   UserPointBalance[]
+}
+
+model CreditCard {
+  id              String   @id @default(cuid())
+  name            String
+  bank            String   // e.g., "American Express", "Chase"
+  annualFee       Float    @default(0)
+  rewardProgramId String
+  rewardProgram   RewardProgram @relation(fields: [rewardProgramId], references: [id], onDelete: Cascade)
+  
+  benefits        CardBenefit[]
+  earningRates    EarningRate[]
+  userCards       UserCard[]
+}
+
+model EarningRate {
+  id           String     @id @default(cuid())
+  creditCardId String
+  creditCard   CreditCard @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+  category     String     // e.g., "Dining", "Groceries", "Travel"
+  multiplier   Float      // e.g., 4.0 for 4x
+  description  String?    // e.g., "at restaurants worldwide"
+}
+
+enum BenefitFrequency {
+  MONTHLY
+  QUARTERLY
+  YEARLY
+  BI_YEARLY
+  EVERY_4_YEARS
+  ONE_TIME
+}
+
+model CardBenefit {
+  id           String           @id @default(cuid())
+  creditCardId String
+  creditCard   CreditCard       @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+  name         String
+  value        Float            @default(0)
+  frequency    BenefitFrequency @default(YEARLY)
+  description  String?
+  
+  usages       UserBenefitUsage[]
+}
+
+model TransferPartner {
+  id    String @id @default(cuid())
+  name  String @unique // e.g., "Aeroplan", "British Airways"
+  type  String // "AIRLINE" or "HOTEL"
+  logoUrl String?
+
+  transferRules   ProgramTransferRule[]
+  transferBonuses TransferBonus[]
+}
+
+model ProgramTransferRule {
+  id               String   @id @default(cuid())
+  rewardProgramId  String
+  rewardProgram    RewardProgram @relation(fields: [rewardProgramId], references: [id], onDelete: Cascade)
+  transferPartnerId String
+  transferPartner  TransferPartner @relation(fields: [transferPartnerId], references: [id], onDelete: Cascade)
+  ratio            Float    @default(1.0) // 1:1 = 1.0
+
+  @@unique([rewardProgramId, transferPartnerId])
+}
+
+model TransferBonus {
+  id               String   @id @default(cuid())
+  rewardProgramId  String
+  rewardProgram    RewardProgram @relation(fields: [rewardProgramId], references: [id], onDelete: Cascade)
+  transferPartnerId String
+  transferPartner  TransferPartner @relation(fields: [transferPartnerId], references: [id], onDelete: Cascade)
+  bonusPercentage  Float    // e.g., 0.3 for 30% bonus
+  expirationDate   DateTime
+  isActive         Boolean  @default(true)
+
+  @@index([rewardProgramId, transferPartnerId])
+}
+
+model UserCard {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creditCardId String
+  creditCard   CreditCard @relation(fields: [creditCardId], references: [id], onDelete: Cascade)
+  openedDate   DateTime @default(now())
+
+  @@unique([userId, creditCardId])
+}
+
+model SavedSearch {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  origin      String
+  destination String
+  startDate   String?
+  endDate     String?
+  cabins      String[] // Stores as an array of strings
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+}
+
+model UserBenefitUsage {
+  id            String      @id @default(cuid())
+  userId        String
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cardBenefitId String
+  cardBenefit   CardBenefit @relation(fields: [cardBenefitId], references: [id], onDelete: Cascade)
+  usedDate      DateTime    @default(now())
+  periodIdentifier String   // e.g., "2024-05" for monthly, "2024-Q1" for quarterly, "2024" for yearly
+  amountUsed    Float       @default(0)
+  notes         String?
+
+  @@unique([userId, cardBenefitId, periodIdentifier])
+  @@index([userId, cardBenefitId, periodIdentifier])
+}
+
+model UserPointBalance {
+  id              String        @id @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rewardProgramId String
+  rewardProgram   RewardProgram @relation(fields: [rewardProgramId], references: [id], onDelete: Cascade)
+  balance         Int           @default(0)
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([userId, rewardProgramId])
+}
+
+model AppConfig {
+  key   String @id
+  value String
+
+  @@map("app_config")
+}
